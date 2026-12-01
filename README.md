@@ -1,5 +1,7 @@
 # blockcarve
 
+[![crates.io](https://img.shields.io/crates/v/blockcarve.svg)](https://crates.io/crates/blockcarve) [![docs.rs](https://img.shields.io/docsrs/blockcarve)](https://docs.rs/blockcarve)
+
 Block-wise signature carving for forensic sources, in pure Rust. The engine shared by
 [masstin](https://github.com/jupyterj0nes/masstin) (EVTX chunks and orphan records),
 [faramir](https://github.com/jupyterj0nes/faramir) (registry hives),
