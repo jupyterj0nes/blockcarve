@@ -16,6 +16,7 @@
 //! * [`hive_cells`]: deleted keys and values recovered from the free cells of a hive.
 //! * [`hive_logs`]: transaction logs (`.LOG1` / `.LOG2`, old `DIRT` and new `HvLE`) replayed
 //!   into a dirty hive in memory.
+//! * [`usn`]: records of the NTFS change journal, from the journal or from loose bytes.
 //! * [`hive`], [`evtx`], [`ntfs`], [`prefetch`], [`linux`]: validators and helpers for the
 //!   structures the tools carve. Each tool keeps its own emission and deduplication.
 //!
@@ -43,6 +44,7 @@ pub mod ntfs;
 pub mod prefetch;
 pub mod scan;
 pub mod source;
+pub mod usn;
 
 pub use scan::{scan_many, scan_signatures, BlockFn, HitAction, HitFn, MultiHitFn, ProgressFn, ScanConfig, ScanStats};
 pub use source::{BlockError, BlockSource, DirectSource, GuardedSource, MemorySource};

@@ -31,13 +31,29 @@ for the same reasons.
     writer, chunk groups with bisection against a validator you provide (a child-process
     parse), orphan record headers.
   - `ntfs`: `FILE` record geometry and fixups, `INDX` blocks with fixups applied and the
-    entries of the live chain and of the slack (feature `mft`, on by default).
+    entries of the live chain and of the slack: `index_names` gives each name with its
+    times, sizes and references as plain values, `parse_indx_block` the same as the `mft`
+    crate's type (feature `mft`, on by default). `index_name_at` tells an index entry from
+    other bytes wherever it is.
   - `prefetch`: `SCCA` and `MAM` headers.
   - `linux`: systemd journal header.
 - **Deleted registry keys** (`hive_cells`): every hive bin walked with a bounds-checked
   parser; free `nk` cells come back with their path rebuilt through the parent chain and
   the values their list still points to, free `vk` cells nobody references come back as
-  orphans. Works on a hive read from disk, from a shadow copy or carved from raw bytes.
+  orphans. A free cell is read whole: the keys and values merged into it, or left behind
+  when part of it was used again, are recovered under stricter checks and listed as
+  `interior`, and so is the rest of a bin whose chain of cells breaks. A deleted key gets
+  the values of its list only while that tie can be believed (the key is still a cell of
+  its own, its list cell is free and has room for them, each value is free); a key found
+  inside a free cell comes back by its path and time alone, and its values as values of
+  no known key. Works on a hive read from disk, from a shadow copy or carved from raw
+  bytes. `cargo run --example deleted_cells -- <hive>` prints what a
+  hive still holds.
+- **Change journal** (`usn`): records of `$UsnJrnl:$J`, versions 2 and 3, accepted only
+  when their length, their name, their time and their reason all agree; `scan` walks a
+  buffer (the journal read in parts, or bytes that are no longer a file) and hands over
+  every record: the name, the file and its directory by `$MFT` reference, when, and what
+  happened (`FILE_CREATE`, `FILE_DELETE`, `RENAME_OLD_NAME`...).
 - **Transaction log replay** (`hive_logs`): a dirty hive and its `.LOG` / `.LOG1` / `.LOG2`
   rebuilt in memory, never on disk. New-format `HvLE` entries (Windows 8.1+) are checked by
   their two Marvin32 hashes and applied in consecutive sequence order, earlier log first,
