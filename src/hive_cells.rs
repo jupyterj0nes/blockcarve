@@ -211,7 +211,7 @@ impl<'a> HiveImage<'a> {
         u64_at(self.bytes, 0x0c)
     }
 
-    fn region(&self) -> &[u8] {
+    pub(crate) fn region(&self) -> &[u8] {
         &self.bytes[BASE_BLOCK_SIZE..]
     }
 
@@ -230,7 +230,7 @@ impl<'a> HiveImage<'a> {
         Some((raw < 0, &r[o + 4..o + size]))
     }
 
-    fn parse_nk(&self, off: u32) -> Option<RawKey> {
+    pub(crate) fn parse_nk(&self, off: u32) -> Option<RawKey> {
         let (allocated, p) = self.cell(off)?;
         if p.len() < NK_FIXED || &p[..2] != b"nk" {
             return None;
@@ -253,7 +253,7 @@ impl<'a> HiveImage<'a> {
         })
     }
 
-    fn parse_vk(&self, off: u32) -> Option<RawValue> {
+    pub(crate) fn parse_vk(&self, off: u32) -> Option<RawValue> {
         let (allocated, p) = self.cell(off)?;
         if p.len() < VK_FIXED || &p[..2] != b"vk" {
             return None;
@@ -473,7 +473,7 @@ impl<'a> HiveImage<'a> {
         scan
     }
 
-    fn resolve_path(&self, key: &RawKey, keys: &HashMap<u32, RawKey>) -> String {
+    pub(crate) fn resolve_path(&self, key: &RawKey, keys: &HashMap<u32, RawKey>) -> String {
         let mut parts = vec![key.name.clone()];
         let mut cur = key.parent;
         let mut hops = 0;

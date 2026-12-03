@@ -49,6 +49,14 @@ for the same reasons.
   no known key. Works on a hive read from disk, from a shadow copy or carved from raw
   bytes. `cargo run --example deleted_cells -- <hive>` prints what a
   hive still holds.
+- **What a hive held before** (`hive_history`): `hive_logs::log_entries` finds every `HvLE`
+  entry of a log that verifies by its hashes, wherever it is in the file, also the ones of
+  earlier rounds the replay never reaches; `hive_history::history` lays them over the hive
+  oldest first and gives the values that held other data, and the values and keys that are
+  gone and whose cells hold something else today, each with the sequence number of the
+  entry it was read from. Data and the key a value belonged to are given only when the
+  pages that tie them are known as they were at that moment (an unbroken run of sequence
+  numbers). `cargo run --release --example hive_history -- <hive>` prints it.
 - **Change journal** (`usn`): records of `$UsnJrnl:$J`, versions 2 and 3, accepted only
   when their length, their name, their time and their reason all agree; `scan` walks a
   buffer (the journal read in parts, or bytes that are no longer a file) and hands over

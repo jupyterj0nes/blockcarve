@@ -466,6 +466,121 @@ fn parse_hvle_log(data: &[u8]) -> (Vec<HvLeEntry>, usize) {
     (entries, rejected)
 }
 
+/// A page of hive bins as a log entry wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogPage {
+    /// Where the page goes, from the end of the hive's base block.
+    pub offset_in_bins: usize,
+    pub data: Vec<u8>,
+}
+
+/// One `HvLE` entry of a new-format log, verified by its two Marvin32 hashes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry {
+    /// Offset of the entry in the log file.
+    pub offset: usize,
+    pub sequence: u32,
+    /// Size of the hive bins when the entry was written.
+    pub hive_bins_size: usize,
+    pub pages: Vec<LogPage>,
+}
+
+/// The verified entry at `offset` of a log, with the length it takes in the file.
+fn entry_at(data: &[u8], offset: usize) -> Option<(LogEntry, usize)> {
+    if offset + HVLE_HEADER_LEN > data.len() || &data[offset..offset + 4] != b"HvLE" {
+        return None;
+    }
+    let u32_at = |o: usize| u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+    let u64_at = |o: usize| u64::from_le_bytes(data[o..o + 8].try_into().unwrap());
+    let size = u32_at(offset + 4) as usize;
+    if size < HVLE_HEADER_LEN || size > data.len() - offset {
+        return None;
+    }
+    if marvin32(MARVIN32_SEED, &data[offset + HVLE_HEADER_LEN..offset + size]) != u64_at(offset + 24) || marvin32(MARVIN32_SEED, &data[offset..offset + 32]) != u64_at(offset + 32) {
+        return None;
+    }
+    let count = u32_at(offset + 20) as usize;
+    let refs = offset + HVLE_HEADER_LEN;
+    let mut at = refs.checked_add(count.checked_mul(8)?)?;
+    if at > offset + size {
+        return None;
+    }
+    let mut pages = Vec::with_capacity(count.min(4096));
+    for i in 0..count {
+        let page_offset = u32_at(refs + i * 8) as usize;
+        let page_size = u32_at(refs + i * 8 + 4) as usize;
+        if page_size > offset + size - at {
+            return None;
+        }
+        pages.push(LogPage { offset_in_bins: page_offset, data: data[at..at + page_size].to_vec() });
+        at += page_size;
+    }
+    Some((LogEntry { offset, sequence: u32_at(offset + 12), hive_bins_size: u32_at(offset + 16) as usize, pages }, size))
+}
+
+/// Every entry of a new-format log that verifies, wherever it is in the file, in file
+/// order. The replay stops at the first sector that is not the next entry; this reads
+/// on: a log is written from its start again and again, and the entries of earlier
+/// rounds stay where the latest round has not reached. Each is a set of pages of the
+/// hive exactly as they were written once ([`crate::hive_history`] reads them).
+pub fn log_entries(data: &[u8]) -> Vec<LogEntry> {
+    let mut out = Vec::new();
+    if data.len() < 2 * SECTOR || &data[0..4] != b"regf" {
+        return out;
+    }
+    let mut offset = SECTOR;
+    while offset + HVLE_HEADER_LEN <= data.len() {
+        match entry_at(data, offset) {
+            Some((entry, size)) => {
+                out.push(entry);
+                offset = (offset + size + SECTOR - 1) & !(SECTOR - 1);
+            }
+            None => offset += SECTOR,
+        }
+    }
+    out
+}
+
+/// An entry for [`synthetic_log`]: its sequence number and its pages (offset in the hive
+/// bins, bytes).
+pub type SyntheticEntry = (u32, Vec<(usize, Vec<u8>)>);
+
+/// Builds a new-format log holding `entries` (sequence number, then the pages as offset
+/// in the hive bins and bytes), each with its hashes, for tests and demos.
+pub fn synthetic_log(entries: &[SyntheticEntry]) -> Vec<u8> {
+    let mut log = vec![0u8; SECTOR];
+    log[0..4].copy_from_slice(b"regf");
+    let first = entries.first().map(|e| e.0).unwrap_or(1);
+    log[4..8].copy_from_slice(&first.to_le_bytes());
+    log[8..12].copy_from_slice(&first.to_le_bytes());
+    log[0x1C..0x20].copy_from_slice(&6u32.to_le_bytes());
+    for (sequence, pages) in entries {
+        let body: usize = pages.iter().map(|(_, d)| 8 + d.len()).sum();
+        let size = (HVLE_HEADER_LEN + body + SECTOR - 1) & !(SECTOR - 1);
+        let mut e = vec![0u8; size];
+        e[0..4].copy_from_slice(b"HvLE");
+        e[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+        e[12..16].copy_from_slice(&sequence.to_le_bytes());
+        let bins = pages.iter().map(|(o, d)| o + d.len()).max().unwrap_or(0);
+        e[16..20].copy_from_slice(&(bins as u32).to_le_bytes());
+        e[20..24].copy_from_slice(&(pages.len() as u32).to_le_bytes());
+        let mut at = HVLE_HEADER_LEN + pages.len() * 8;
+        for (i, (offset, data)) in pages.iter().enumerate() {
+            let r = HVLE_HEADER_LEN + i * 8;
+            e[r..r + 4].copy_from_slice(&(*offset as u32).to_le_bytes());
+            e[r + 4..r + 8].copy_from_slice(&(data.len() as u32).to_le_bytes());
+            e[at..at + data.len()].copy_from_slice(data);
+            at += data.len();
+        }
+        let hash1 = marvin32(MARVIN32_SEED, &e[HVLE_HEADER_LEN..]);
+        e[24..32].copy_from_slice(&hash1.to_le_bytes());
+        let hash2 = marvin32(MARVIN32_SEED, &e[..32]);
+        e[32..40].copy_from_slice(&hash2.to_le_bytes());
+        log.extend(e);
+    }
+    log
+}
+
 /// Parses a legacy transaction log file (old format, `DIRT` dirty vector).
 fn parse_dirt_log(data: &[u8]) -> Vec<DirtyPage> {
     let mut pages = Vec::new();
@@ -513,6 +628,43 @@ fn parse_dirt_log(data: &[u8]) -> Vec<DirtyPage> {
     }
 
     pages
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+
+    /// The entries of an earlier round, past a sector that is no entry, are found; one
+    /// whose bytes were touched is not.
+    #[test]
+    fn every_entry_that_verifies_is_found_wherever_it_is() {
+        let fresh = synthetic_log(&[(9, vec![(0, vec![1u8; 4096])]), (10, vec![(4096, vec![2u8; 512]), (8192, vec![3u8; 512])])]);
+        let old = synthetic_log(&[(4, vec![(0, vec![4u8; 4096])]), (5, vec![(0, vec![5u8; 1024])])]);
+        let mut log = fresh.clone();
+        // what the latest round has not reached: a sector of something else, then the old round
+        log.extend(vec![0xEEu8; SECTOR]);
+        log.extend(&old[SECTOR..]);
+        let found = log_entries(&log);
+        let seqs: Vec<u32> = found.iter().map(|e| e.sequence).collect();
+        assert_eq!(seqs, vec![9, 10, 4, 5]);
+        assert_eq!(found[0].offset, SECTOR);
+        assert_eq!(found[1].pages, vec![LogPage { offset_in_bins: 4096, data: vec![2u8; 512] }, LogPage { offset_in_bins: 8192, data: vec![3u8; 512] }]);
+        assert_eq!(found[1].hive_bins_size, 8192 + 512);
+        // the replay reads the same two entries of the latest round and stops there
+        assert_eq!(parse_hvle_log(&log).0.len(), 2);
+        // one byte of a page changed: that entry no longer verifies, the others do
+        let mut torn = log.clone();
+        torn[SECTOR + 100] ^= 1;
+        let seqs: Vec<u32> = log_entries(&torn).iter().map(|e| e.sequence).collect();
+        assert_eq!(seqs, vec![10, 4, 5]);
+        // a size that runs past the file, and files that are no log
+        let mut cut = fresh.clone();
+        cut.truncate(SECTOR + 600);
+        assert!(log_entries(&cut).is_empty());
+        assert!(log_entries(&[0u8; 4096]).is_empty());
+        assert!(log_entries(b"regf").is_empty());
+        assert!(log_entries(&synthetic_log(&[])).is_empty());
+    }
 }
 
 #[cfg(test)]
